@@ -3,7 +3,7 @@
   "statement": "<一句话断言：单一可判真假命题，保留原文限定与强度措辞>",
   "statement_lang": "en",
   "subject": {"text": "<主体>", "type": "material|method|metric|dataset|device|organism|concept|other"},
-  "relation": "<见 references/relation-vocabulary.md>",
+  "relation": "<见 resources/relation-vocabulary.md>",
   "object": {"text": "<客体/属性>", "value": null, "unit": null},
   "qualifiers": {
     "conditions": "<实验条件：温度/浓度/电位窗口等，无则删除本对象>",

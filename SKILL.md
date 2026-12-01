@@ -1,76 +1,93 @@
 ---
 name: nanopub-extract
-description: 把真实科研论文中的关键结论拆成一条条可独立判断真假的科研断言（Nanopublication），为每条断言绑定逐字证据片段与页码/偏移定位，记录来源元数据，输出通过机检的可机器读取 JSON。当任务是阅读论文并抽取关键结论、断言级知识结构化、证据绑定、结论-证据核验、科研问答需回溯依据，或输入为论文 PDF/全文并要求输出结构化断言时使用。不适用于：凭记忆脱离原文回答、撰写综述正文、把整段摘要塞进一个字段的粗放摘要。
+description: >
+  Decompose a scientific paper's key conclusions into atomic, individually
+  falsifiable assertions with bound verbatim evidence spans and full source
+  provenance, and export a machine-readable nanopublication structure that
+  passes deterministic anchor/number/strength checks. Use when a task requires
+  extracting claims or key conclusions from a paper (PDF or text), structuring
+  assertions with subjects, relations and evidence locations, verifying that
+  each claim is really supported by the cited passage, or producing
+  traceable, downstream-parsable knowledge units. Do not use for free-form
+  summarization, translation, question answering from memory, or writing
+  review text; this skill decomposes what the source actually states, it does
+  not reinterpret it.
 ---
 
-# nanopub-extract：论文关键结论 → 断言-证据-来源结构化抽取
+# 科研断言抽取（原子断言、逐字证据、来源可溯、机检可过）
 
-围绕四个目标设计：**拆得细**（一条断言只含一个可判真假的命题）、**对得上**（每条断言绑定最小充分逐字证据片段）、**追得回**（断言→证据→页码/偏移→论文→DOI 链路完整）、**读得懂**（JSON 通过 Schema 与锚点机检，下游可直接解析）。
+把真实科研论文中的关键结论拆成**一条条可独立判断真假的科研断言**（Nanopublication 风格知识单元），为每条断言绑定**逐字证据片段＋页码＋字符偏移**，记录**来源元数据**（标题/作者/年份/DOI/版本），并输出**通过机检的可机器读取 JSON**。确定性工作（提取、定位、机检、组装）全部由脚本完成（0 次模型请求）；模型只做"读题、选段、拆断言、定关系、判强度、修复"四类语义判断。
 
-确定性工作全部在脚本里（提取、定位、机检、组装），Agent 只做语义判断（选段落、拆断言、定关系类型、判强度），因此任何 Agent 按本文件执行都能得到可复核的结果。
+## 何时使用
 
-## 工作流程（必须按序执行）
+- 任务要求从论文中抽取关键结论、亮点、结论段，输出断言级知识结构；
+- 要求每条断言绑定证据片段与原文位置（页码/段落/偏移），可逐条回查；
+- 要求断言主体、关系、限定条件、强度措辞忠实于原文，未报告的内容明确标注。
 
-### 0. 识别输入与边界
-- Harbor 运行时：读 `/input/task.md` 与 `/input/case.json`，论文 PDF 在 `/input` 下查找；工作目录 `/app/work`，最终产物写入 `/app/output`。交互使用时为用户给出的 PDF 与要求。
-- `case.json` 含 `output_contract` 时，其字段**必须原样**出现在最终 `result.json` 中（第 6 步由脚本保证）。
-- **不要凭文件名、领域标签或摘要印象假设内容**，一切以下一步提取的文本为准。预算有限（约 64 次请求/900 秒）：先跑脚本，再做语义工作；每个中间结果即时落盘。
+**不要**用于：整段摘要式概括、翻译、脱离原文的问答、对结论科学正确性的背书。本 Skill 抽取的是原文实际陈述的内容。
 
-### 1. 分页提取文本
-运行 `python scripts/extract_pages.py <论文.pdf> work/pages.json`。
-- 输出含每页文本、字符数与 `low_text_pages`。低文本页超过 1/3 → 疑似扫描件：有 OCR 工具则对缺文本页 OCR 后补入，否则状态记 `partial` 并说明（references/edge-cases.md）。
-- 加密/无法提取 → 状态 `cannot_judge`，写明原因，不编造。
+## 输入
 
-### 2. 圈定关键结论文本
-- 从 pages.json 中定位：摘要（Abstract）、结论（Conclusions/Concluding Remarks）、结果与讨论各节**末段**、亮点（Highlights）。这些是关键结论的高密度区。
-- 正文过长时分批处理，每批断言即时追加写入 `work/nanopubs.json`。
-- 数量控制：每案例抽取 **10–30 条**断言，优先摘要与结论中的核心主张；不要为凑数把背景知识、文献综述内容拆成断言（除非任务要求）。
+- `/input/case.json`：含 `case_id` 与材料路径；
+- `/input/task.md`：含任务要求与 `output_contract` 字段名；
+- 实际材料：论文 PDF（或 `.txt`/`.md` 全文文本）。**读实际文件**，不要凭材料标签猜测内容。
 
-### 3. 断言拆解（拆得细）
-按 `references/assertion-rules.md` 执行，要点：
-- **一条断言 = 一个可独立判真假的命题**。并列句（"A 提升且 B 下降"）、因果句（"X 通过 Y 导致 Z"）拆成多条，因果链的"机制断言"与"结果断言"分开。
-- 保留**条件与限定范围**（温度、浓度、体系、方法、数据集）于 `qualifiers`；原有限定不得丢弃导致断言过宽。
-- 断言措辞强度沿用原文层级（证实/表明/初步表明/有望），记入 `strength`；不得拔高。
-- 主体、关系、客体按 `references/relation-vocabulary.md` 的受控词表填写；关系方向（谁作用于谁）不得颠倒。
-- 字段定义见 `references/field-dictionary.md`；条目模板见 `assets/nanopub-entry.template.json`。
+## 输出
 
-### 4. 证据绑定（对得上、追得回）
-对每条断言：
-1. 从 pages.json **逐字复制**支撑该断言的最小充分片段（通常 1–3 句；判据见 references/evidence-criteria.md）。
-2. 运行 `python scripts/locate_evidence.py work/pages.json "<引文>"`（引文长时写入临时文件用 `@文件` 传入），取返回的 `page/start/end` 填入 `evidence.locator`。
-3. 区分 `support: direct`（片段本身即支撑）与 `indirect`（需一步推论，必须在 `note` 写明推论链）；证据跨图表/跨页时逐条列出多个 evidence 条目。
-4. 找不到支撑片段的断言：不得写成事实——标注 `flags: ["no_direct_evidence"]` 并降级 confidence，或移入 `not_reported`。
+- `/app/output/result.json`：契约输出（含 `output_contract` 全部字段 + `case_id` + 状态/证据/不确定性/变更记录）；
+- `/app/output/nanopubs.json`：完整断言结构（机器可读取主产物）；
+- `/app/output/nanopubs.md`：人读版交付物（逐条：断言、证据引文、页码、来源，供人工检查）。
 
-### 5. 来源元数据（追得回）
-- 从论文首页与 PDF 元数据提取：标题、作者（全列）、年份、期刊/会议、DOI、版本（预印本/正式发表）、数据来源标识符（若有）。
-- 无法从材料确认的字段写 `null` 并在 `uncertainty` 说明，**不得编造 DOI 或作者**。DOI 格式由机检校验。
+## 工作流（按顺序执行，确定性步骤先做）
 
-### 6. 机检与修复（读得懂）
-运行 `python scripts/validate_nanopubs.py work/nanopubs.json work/pages.json work/report.json`。
-- 逐项修复 errors：E1 字段/词表 → 改正；E2 引文未命中 → 重跑 locate_evidence.py 逐字复制；E3 断言中的数字不在证据里 → 补证据或改断言；E4 措辞强度与证据不一致 → 降级；E6 来源缺失 → 补录或标 null。
-- warnings（证据过长、疑似重复、间接证据缺注）尽量修复；无法修复的在 `uncertainty` 说明。
-- 退出码非 0 时**不得**宣称结果已核验；可交付部分结果并如实记 `partial`。
+> **路径约定**：下文 `scripts/...` 指本 Skill 安装目录下的脚本（评测环境通常为 `/skills/weekly-skill/scripts/...`）。请用该**绝对路径**调用（如 `python /skills/weekly-skill/scripts/extract_pages.py ...`），不要依赖当前工作目录。
 
-### 7. 组装输出
-运行 `python scripts/assemble_result.py /input/case.json work/nanopubs.json work/report.json output/result.json`。
-- 脚本保证 `case_id` 与 `output_contract` 全部字段出现；无法映射的字段列入 `not_reported`，由 Agent 手工补填或保留 `null`。
-- 同时输出 `output/nanopubs.json`（完整断言结构）、`output/nanopubs.md`（人读版，逐条：断言、证据引文、页码、来源），结构见 `references/output-contract.md`。
-- 状态取值 `success / partial / cannot_judge / refused`，附原因、未报告项、不确定性、需人工接管位置。
+1. **读题**：读 `/input/case.json` 与 `task.md`，取得 `case_id`、材料路径、`output_contract` 字段名；圈定任务要求的断言数量与范围。**不要凭文件名或领域标签假设内容**，以实际提取的文本为准。
+2. **提取**（0 次模型请求）：
+   ```bash
+   python scripts/extract_pages.py <material.pdf> /app/work/pages.json
+   ```
+   得到分页文本（每页 `page`/`chars`/`text`）与 `low_text_pages` 预警。加密/无法提取 → 状态记 `cannot_judge`，写明原因，不编造；低文本页超过 1/3 → 疑似扫描件，转 OCR（见"异常处理"）。
+3. **圈定关键结论区**（模型）：在 `pages.json` 中定位摘要（Abstract）、结论（Conclusions）、结果与讨论各节末段、Highlights——关键结论的高密度区。每案例抽取 10–30 条断言；正文过长时按"摘要＋结论 → 结果各节末段"分批，每批即时落盘。
+4. **断言拆解**（模型）：按 `resources/assertion-rules.md` 与 `resources/relation-vocabulary.md` 执行：
+   - 一条断言 = 一个可独立判真假的命题；并列句、因果链拆成多条（机制断言与结果断言分开）；
+   - 条件与限定范围（温度、浓度、体系、方法、数据集）保留在 `qualifiers`，不得丢弃导致断言过宽；
+   - 主体—关系—客体按 12 类受控词表填写，**关系方向**（谁作用于谁）不得颠倒；
+   - 强度措辞沿用原文层级（证实/表明/初步表明/有望），记入 `strength`；
+   - 字段定义见 `resources/field-dictionary.md`，条目模板见 `resources/nanopub-entry.template.json`。写入 `/app/work/nanopubs.json`。
+5. **证据定位**（0 次模型请求）：对每条断言，从 `pages.json` **逐字复制**支撑该断言的最小充分片段（判据见 `resources/evidence-criteria.md`），运行：
+   ```bash
+   python scripts/locate_evidence.py /app/work/pages.json "<quote>"
+   ```
+   取返回的 `page`/`start`/`end` 填入 `evidence.locator`（引文较长时用 `@文件` 传入）。区分 `direct`/`indirect`（indirect 必须在 `note` 写推论链）；找不到支撑片段的断言不得写成事实——降级或移入 `not_reported`。
+6. **机检**（0 次模型请求）：
+   ```bash
+   python scripts/validate_nanopubs.py /app/work/nanopubs.json /app/work/pages.json /app/work/report.json
+   ```
+   六类确定性检查：E1 字段/受控词表；E2 每条证据引文逐字命中所引页（含 locator 偏移复核）；E3 断言中的数值必须出现在其证据引文中；E4 措辞强度一致性；E5 疑似重复断言；E6 来源元数据（DOI 格式/年份区间/标题作者）。产出 `report.json`。
+7. **修复**（模型）：逐项修复 errors——引文未命中 → 回步骤 5 逐字复制；数值不在证据 → 补短证据或收窄断言；强度失配 → 降级；来源缺失 → 补录或 `null`。重跑步骤 6 至 errors=0。warnings（证据过长/疑似重复/间接缺注）尽量修复，无法修复的在 `uncertainty` 说明。退出码非 0 时不得宣称"已核验"。
+8. **组装**：
+   ```bash
+   python scripts/assemble_result.py /input/case.json /app/work/nanopubs.json /app/work/report.json /app/output/result.json
+   ```
+   脚本保证 `case_id` 与 `output_contract` 全部字段出现，映射不上的字段置 `null` 并列入 `not_reported`（由模型手工补填或保留 `null` 说明）。同时输出 `nanopubs.json` 与 `nanopubs.md`（结构见 `resources/output-contract.md`）。状态如实写：`success`/`partial`/`cannot_judge`/`refused`，附原因与需人工接管位置。
 
-## 诚实性硬规则
-1. 未报告 → 写"未报告"；无法判断 → 写明原因；材料冲突 → 并置双方及出处。三者不得写成事实。
-2. 证据引文必须逐字来自提取文本；机检未通过的锚点不得宣称"已核对"。
-3. 不编造 DOI、作者、数值、图表内容；图表内容不可提取时写"图 N 内容未提取，需人工查看原 PDF 第 N 页"。
-4. 部分完成也必须产出可用部分结果，标明覆盖范围与缺口。
+## 异常处理
 
-## 异常处理速查
-扫描件、加密文档、双栏错行引文、证据跨图表、断言无支撑、断言与证据冲突、字段缺失、超长文：见 `references/edge-cases.md`。
+| 情况 | 处置 |
+|---|---|
+| 扫描件/无文字层 | 有 OCR 工具：渲染低文本页并识别，结果补入 `pages.json`（`extractor` 记 `ocr+...`，写入 `change_log`）；无 OCR：`status=partial`，仅覆盖已提取页并在 `uncertainty` 说明 |
+| 加密/权限受限 | 提取失败 → `status=cannot_judge`，产出空结构的 `result.json`，不编造 |
+| 双栏错行导致引文夹入邻栏 | 缩短 `quote` 到单栏内连续片段（半句也可，≥12 归一化字符），或用多个 evidence 条目分别绑定；不得为匹配改写文字 |
+| 证据仅在图/表像素中 | `support=indirect`，`note` 说明，`confidence=low`，`flags` 加 `figure_only_evidence`；表内数字/图注文本可直接引用 |
+| 断言找不到支撑片段 | 全文关键词检索确认后，移出 `assertions`，列入 `not_reported` 或降级，不得充数 |
+| 材料内部冲突（两处数值/结论不一致） | 并置双方，`flags` 加 `conflict_with_<A00X>`，`uncertainty` 写明位置与差异，不调和；该断言 `confidence` 降为 `medium` 及以下 |
+| 元数据缺失（预印本无 DOI/期刊） | 对应字段 `null`，`version=preprint`，`flags` 加 `unverified_metadata`；不得凭记忆补 DOI |
+| 超长论文（>40 页或 >20 万字符） | 分批处理并即时落盘；预算不足时优先保证摘要与结论区断言的完整机检，其余标 `partial` |
 
-## 资源清单
-- `scripts/extract_pages.py`：分页提取 PDF 文本（stdlib＋pdftotext/pypdf 回退）。
-- `scripts/locate_evidence.py`：逐字引文 → 页码＋字符偏移（连字/断行/空白归一化容错）。
-- `scripts/validate_nanopubs.py`：断言机检（Schema E1／锚点 E2／数值一致 E3／强度一致 E4／去重 E5／来源 E6＋最小充分 W1／间接证据注 W2）。
-- `scripts/assemble_result.py`：按 output_contract 组装 result.json。
-- `references/`：字段字典、断言拆解规则、关系受控词表、证据判据、输出契约、边缘情况。
-- `assets/nanopub-entry.template.json`：断言条目模板。
-- `examples/minimal_example.md`：最小调用示例（示意输出，非正式案例结果）。
+## 约束
+
+- 资源 ≤50 个 UTF-8 文本文件、单文件 ≤500KB、总量 ≤2MB、无符号链接；
+- 预算每案例 64 次模型请求 / 900 秒 / 单次 16384 tokens（含推理）。确定性提取、定位、机检、组装 0 次请求；模型只做读题、选段、拆解、定关系、判强度、修复、收口；
+- 不写死机器绝对路径、不调用特定模型接口、无模型专属命令（多 agent 兼容）；
+- 不编造：未报告、无法判断、材料冲突分别如实标注；示意输出必须标"示例"；机检未通过的锚点不得宣称"已核对"。

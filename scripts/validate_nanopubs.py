@@ -4,7 +4,7 @@
 Usage: python validate_nanopubs.py <nanopubs.json> <pages.json> [report.json]
 Exit: 0 = no errors (warnings allowed); 1 = >=1 error; 2 = usage/io.
 
-Checks (see references/assertion-rules.md and references/evidence-criteria.md):
+Checks (see resources/assertion-rules.md and resources/evidence-criteria.md):
  E1 schema      required fields, types, controlled vocabularies
  E2 anchor      every evidence quote is verbatim-present on its cited page
                  (same normalization as locate_evidence.py); locator offsets,
@@ -69,7 +69,7 @@ def check_one(a, npages, errors, warnings):
     rel = a.get("relation")
     if rel is not None and rel not in RELATIONS:
         err(errors, aid, "E1", "relation '%s' not in controlled vocabulary "
-                               "(references/relation-vocabulary.md)" % rel)
+                               "(resources/relation-vocabulary.md)" % rel)
     st = a.get("strength", {})
     if isinstance(st, dict) and st.get("level") not in STRENGTHS:
         err(errors, aid, "E1", "strength.level must be one of %s" % STRENGTHS)
