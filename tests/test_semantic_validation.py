@@ -59,6 +59,18 @@ class SemanticValidationTests(unittest.TestCase):
         assertion["strength"]["level"] = "suggestive"
         self.assertEqual(self.validate(assertion, quote)[0], 0)
 
+    def test_wrapped_anaphoric_comparison_checks_the_named_group(self):
+        assertion = copy.deepcopy(BASE)
+        quote = "Its strength was higher than\n    that for the control mortar especially during curing."
+        assertion.update(statement="Its strength was higher than the control mortar.",
+                         relation="other", object={"text": "strength", "value": None, "unit": None},
+                         qualifiers={}, evidence=[{"quote": quote, "page": 7, "support": "direct"}])
+        self.assertEqual(self.validate(assertion, quote)[0], 0)
+        assertion["statement"] = "Its strength was higher than the steel reference material."
+        code, report = self.validate(assertion, quote)
+        self.assertEqual(code, 1)
+        self.assertIn("E9_COMPARISON_GROUP_MISMATCH", {error["code"] for error in report["errors"]})
+
     def test_original_counterexample_fails_and_correct_mapping_passes(self):
         swapped = copy.deepcopy(BASE)
         swapped["statement"] = swapped["statement"].replace("87%", "91%")

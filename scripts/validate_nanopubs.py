@@ -276,13 +276,14 @@ COMPARATIVE = re.compile(
     r"increas\w+|decreas\w+|improv\w+|enhanc\w+|reduc\w+|outperform\w*|exceed\w*)\b|"
     r"提高|降低|改善|增强|优于|高于|低于", re.I)
 COMPARE_TARGET = re.compile(
-    r"\b(?:than|compared (?:to|with)|versus|vs\.?|relative to)\s+([^,.;()\n]{2,80}?)"
-    r"(?=[,.;()\n]|$|\s+(?:at|in|for|with|under|by|after)\b)", re.I)
+    r"\b(?:than|compared (?:to|with)|versus|vs\.?|relative to)\s+"
+    r"(?:(?:that|those)\s+(?:for|of)\s+)?([^,.;()\n]{2,80}?)"
+    r"(?=[,.;()\n]|$|\s+(?:at|in|for|with|under|by|after|especially)\b)", re.I)
 
 
 def _comparison_targets(text):
-    return {_norm_space(m.group(1)) for m in COMPARE_TARGET.finditer(text)
-            if len(_norm_space(m.group(1))) >= 2}
+    targets = {_norm_space(m.group(1)) for m in COMPARE_TARGET.finditer(_norm_space(text))}
+    return {target for target in targets if target not in {"that", "those"}}
 
 
 def check_comparison_group(a, evidence_text, errors, warnings):
