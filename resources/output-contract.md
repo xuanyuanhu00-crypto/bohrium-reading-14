@@ -12,7 +12,7 @@
 | sources | 逐条断言绑定的原文证据与源文件 |
 | \<output_contract 各字段\> | 保留 case.json 的全部声明字段。映射不出的值待补，列入 `uncertainty`。按材料补齐后传 `--fields`，确认原文未报告的事项记录到 `not_reported` |
 | nanopublications | 断言条目数组（完整结构，见 field-dictionary.md） |
-| verification | 机检报告摘要＋全文（passed、n_errors、n_warnings、逐条 errors/warnings） |
+| verification | 当前 nanopubs/pages 现场重验摘要＋全文（`details`）；外部 `supplied_report` 仅作审计，`report_matches_current` / `report_mismatched_fields` 记录一致性，`validation_rerun` 标记是否实际重验 |
 | not_reported | 任务要求但材料未提供的内容清单 |
 | uncertainty | 无法判断项及原因 |
 | change_records | 修改记录（机检后修复、降级等），保留内部 `change_log` 便于兼容 |

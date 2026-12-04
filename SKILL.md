@@ -4,7 +4,7 @@ description: >
   Decompose a scientific paper's key conclusions into atomic, individually
   falsifiable assertions with bound verbatim evidence spans and full source
   provenance, and export a machine-readable nanopublication structure that
-  passes deterministic anchor/number/strength checks. Use when a task requires
+  passes deterministic anchor/number/correspondence/strength/attribution checks. Use when a task requires
   extracting claims or key conclusions from a paper (PDF or text), structuring
   assertions with subjects, relations and evidence locations, verifying that
   each claim is really supported by the cited passage, or producing
@@ -64,13 +64,13 @@ description: >
    ```bash
    python scripts/validate_nanopubs.py /app/work/nanopubs.json /app/work/pages.json /app/work/report.json
    ```
-   六类确定性检查：E1 字段/受控词表；E2 每条证据引文逐字命中所引页（含 locator 偏移复核）；E3 断言中的数值必须出现在其证据引文中；E4 措辞强度一致性；E5 疑似重复断言；E6 来源元数据（DOI 格式/年份区间/标题作者）。产出 `report.json`。
-7. **修复**（模型）：逐项修复 errors——引文未命中 → 回步骤 5 逐字复制；数值不在证据 → 补短证据或收窄断言；强度失配 → 降级；来源缺失 → 补录或 `null`。重跑步骤 6 至 errors=0。warnings（证据过长/疑似重复/间接缺注）尽量修复，无法修复的在 `uncertainty` 说明。退出码非 0 时不得宣称"已核验"。
+   六类基础检查：E1 字段/嵌套类型/受控词表；E2 每条证据引文逐字命中所引页（含 locator 偏移复核）；E3 断言、object.value 和 qualifiers 中的数值必须出现在其证据引文中；E4 措辞强度一致性；E5 疑似重复断言；E6 来源元数据（DOI 格式/年份区间/标题、作者数组和来源文件）。另执行 E7 条件—数值对应（`respectively` 有序列表及可解析表格的精确行、条件列和单位）、E8 因果归因（因果关系的证据措辞、局部否定、唯一因果的排他性证据，以及因果方向：证据中主体在因果提示词之前、客体在其后时不得反向断言，`E8_CAUSAL_DIRECTION_REVERSED`）和 E9 比较组（比较级断言必须保留证据中的比较基准，缺失记 `E9_COMPARISON_GROUP_MISSING`，与证据不同的记 `E9_COMPARISON_GROUP_MISMATCH`；比较组可写入断言或 `qualifiers.comparison_group`）。产出同时绑定断言与 pages SHA-256 的 `report.json`。
+7. **修复**（模型）：逐项修复 errors——引文未命中 → 回步骤 5 逐字复制；数值不在证据 → 补短证据或收窄断言；条件—数值错配 → 按 `respectively` 顺序或表格行列改正断言，不得只补入含全部数字的引文；唯一因果无排他性证据 → 删除「唯一/仅由/sole cause」，或改为原文明确列出的共同因素；强度失配 → 降级；来源缺失 → 补录或 `null`。重跑步骤 6 至 errors=0。warnings（证据过长/疑似重复/间接缺注）尽量修复，无法修复的在 `uncertainty` 说明。退出码非 0 时不得宣称"已核验"。
 8. **组装**：
    ```bash
-   python scripts/assemble_result.py /input/case.json /app/work/nanopubs.json /app/work/report.json /app/output/result.json
+   python scripts/assemble_result.py /input/case.json /app/work/nanopubs.json /app/work/report.json /app/output/result.json --pages /app/work/pages.json
    ```
-   案例业务字段待补或类型不符时，脚本会列出缺口。把有证据的值写入 JSON 对象，通过 `--fields` 重跑，再用 `python scripts/case_contract.py /input/case.json /app/output/result.json` 检查。通过机检后抽样反问原文是否真的支持该主体、方向、条件和强度，尤其是摘要中的机制推测和图表中的对照。另保存 `nanopubs.json` 与 `nanopubs.md`（见 `resources/output-contract.md`）。
+   案例业务字段待补或类型不符时，脚本会列出缺口。把有证据的值写入 JSON 对象，通过 `--fields` 重跑，再用 `python scripts/case_contract.py /input/case.json /app/output/result.json` 检查。装配脚本会对当前 nanopubs/pages 现场调用 `validate_nanopubs.validate` 重跑全部机检；输入 report 只用于比对/审计，绝不直接采信其 `passed/n_errors/errors`。`verification.details` 是现场结果，`supplied_report` 和 `report_mismatched_fields` 保留审计信息；外部报告与现场结果不一致时至少降为 `partial`，即使伪造报告填了正确哈希也不能成功。缺少 `--pages` 同样不能成功。`run_status` 仅接受 `in_progress/success/partial/cannot_judge/refused`，不能提升验证或审计结果；非法值和 `in_progress` 输出为 `partial`，空断言不得为 `success`。通过机检后逐条反问原文是否真的支持该主体、方向、条件和强度，尤其是摘要中的机制推测和图表中的对照；对 `causes/enables/inhibits/requires` 另问证据是否只是观测或相关，对「唯一/仅由/sole cause」另问原文是否明确排除了其他因素。无法由当前确定性规则覆盖者列入人工复核，不得因 errors=0 推断全部语义均已证明。`--fields` 不得覆盖已验证的 assertions、sources 或 verification。另保存 `nanopubs.json` 与 `nanopubs.md`（见 `resources/output-contract.md`）。
 
 ## 异常处理
 

@@ -10,8 +10,8 @@
 ```json
 {
   "case_id": "smoke-test-transformer",
-  "output_contract": {"assertions": "list of extracted assertions",
-                      "verification": "self-check report"}
+  "output_contract": {"assertions": "array",
+                      "verification": "object"}
 }
 ```
 
@@ -32,7 +32,7 @@ python scripts/validate_nanopubs.py work/nanopubs.json work/pages.json work/repo
 # -> {"n_assertions": 3, "n_errors": 0, "n_warnings": 0, "passed": true}   exit 0
 
 # 7. 组装 result.json
-python scripts/assemble_result.py case.json work/nanopubs.json work/report.json output/result.json
+python scripts/assemble_result.py case.json work/nanopubs.json work/report.json output/result.json --pages work/pages.json
 # -> OK status=success contract_fields=2 unfilled=0 errors=0
 ```
 
@@ -65,3 +65,5 @@ python scripts/assemble_result.py case.json work/nanopubs.json work/report.json 
 ```
 
 注意：quote 保留了 PDF 提取文本的原始断行与缩进，locate_evidence.py 的归一化（连字、断行连字符、空白折叠）使其仍可机检命中；这正是"逐字复制、不改写"规则的体现。
+
+另附可重复生成和机检的 [20 条合成断言题集](assertion-set-20.json)，生成器为 `build_assertion_set.py`。题集只演示 12 类关系、条件—数值对应、表格和间接推论接口，不是正式案例答案或真实科研数据。
