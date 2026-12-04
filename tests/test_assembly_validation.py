@@ -1,4 +1,5 @@
 import copy
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -38,22 +39,42 @@ class AssemblyValidationTests(unittest.TestCase):
             {"page": 7, "text": BASE["evidence"][0]["quote"]},
         ]}), encoding="utf-8")
 
-    def validate(self, expected):
+    def validate(self, expected, *options):
         proc = subprocess.run([
             sys.executable, str(ROOT / "scripts/validate_nanopubs.py"),
-            str(self.nanopubs), str(self.pages), str(self.report),
+            str(self.nanopubs), str(self.pages), str(self.report), *options,
         ], capture_output=True, text=True)
         self.assertEqual(proc.returncode, expected, proc.stderr)
         return json.loads(self.report.read_text(encoding="utf-8"))
 
-    def assemble(self):
+    def assemble(self, *options):
         proc = subprocess.run([
             sys.executable, str(ROOT / "scripts/assemble_result.py"),
             str(self.case), str(self.nanopubs), str(self.report), str(self.output),
-            "--pages", str(self.pages),
+            "--pages", str(self.pages), *options,
         ], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(self.output.read_text(encoding="utf-8"))
+
+    def test_stale_original_pdf_cannot_reuse_a_passing_page_and_assertion_report(self):
+        pdf = self.root / "fixture.pdf"
+        pdf.write_bytes(b"source bytes for identity verification")
+        fingerprint = sha256(pdf.read_bytes()).hexdigest()
+        assertion = copy.deepcopy(BASE)
+        assertion["provenance"]["extraction"] = {"extractor": "fixture", "n_pages": 7, "source_sha256": fingerprint}
+        self.write_inputs([assertion])
+        self.pages.write_text(json.dumps({"source": "fixture.pdf", "source_sha256": fingerprint,
+                                         "extractor": "fixture", "n_pages": 7, "pages": [
+                                             {"page": page, "text": BASE["evidence"][0]["quote"] if page == 7 else ""}
+                                             for page in range(1, 8)
+                                         ]}), encoding="utf-8")
+        self.assertTrue(self.validate(0, "--pdf", str(pdf))["passed"])
+        self.assertEqual(self.assemble("--pdf", str(pdf))["status"], "success")
+        self.assertEqual(self.assemble()["status"], "partial")
+        pdf.write_bytes(b"different source revision")
+        result = self.assemble("--pdf", str(pdf))
+        self.assertEqual(result["status"], "partial")
+        self.assertIn("E6", {item["code"] for item in result["verification"]["details"]["errors"]})
 
     def test_forged_pass_report_with_correct_hashes_cannot_hide_current_errors(self):
         invalid = copy.deepcopy(BASE)

@@ -30,7 +30,7 @@
     "doi": "<页面印刷 DOI，无则 null>",
     "version": "published|preprint|accepted|unknown",
     "source_file": "<PDF 文件名>",
-    "extraction": {"extractor": "<pages.json 的 extractor>", "n_pages": 0}
+    "extraction": {"extractor": "<pages.json 的 extractor>", "n_pages": 0, "source_sha256": "<pages.json 的 source_sha256>"}
   },
   "confidence": {"level": "high|medium|low", "basis": "<一句话依据>"},
   "flags": []

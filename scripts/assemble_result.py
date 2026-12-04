@@ -42,7 +42,7 @@ FIELD_MAP = [
 
 REPORT_FIELDS = (
     "assertions_sha256", "pages_sha256", "n_assertions", "n_errors",
-    "n_warnings", "errors", "warnings", "passed",
+    "n_warnings", "errors", "warnings", "passed", "source_pdf_sha256",
 )
 RUN_STATUSES = {"in_progress", "success", "partial", "cannot_judge", "refused"}
 
@@ -111,10 +111,13 @@ def main():
     for name in ("case", "nanopubs", "report", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--fields", type=Path)
+    parser.add_argument("--pdf", type=Path, help="original PDF for source fingerprint verification")
     parser.add_argument("--pages", type=Path,
                         help="current pages.json; required to rerun validation and permit success")
     args = parser.parse_args()
-    inputs = [path for path in (args.case, args.nanopubs, args.report, args.fields, args.pages) if path]
+    if args.pdf and not args.pages:
+        parser.error("--pdf requires --pages")
+    inputs = [path for path in (args.case, args.nanopubs, args.report, args.fields, args.pages, args.pdf) if path]
     if str(args.output.resolve()).casefold() in {str(path.resolve()).casefold() for path in inputs}:
         parser.error("output must differ from every input file")
     case = load(args.case)
@@ -126,7 +129,7 @@ def main():
 
     assertions_digest = sha256(args.nanopubs.read_bytes()).hexdigest()
     pages_digest = sha256(args.pages.read_bytes()).hexdigest() if args.pages else None
-    current_report = (validate_current(args.nanopubs, args.pages) if args.pages
+    current_report = (validate_current(args.nanopubs, args.pages, args.pdf) if args.pages
                       else unavailable_report(nanopubs, assertions_digest))
     report_consistent, mismatched_fields = audit_report(
         supplied_report, current_report, bool(args.pages))
@@ -146,7 +149,8 @@ def main():
     errors = current_report.get("n_errors") if type(current_report.get("n_errors")) is int else -1
     assertions = nanopubs.get("assertions", [])
     current_passed = bool(args.pages) and current_report.get("passed") is True and errors == 0
-    success_eligible = current_passed and report_consistent and bool(assertions)
+    missing_pdf = bool(current_report.get("source_pdf_sha256")) and args.pdf is None
+    success_eligible = current_passed and report_consistent and bool(assertions) and not missing_pdf
     result = {
         **filled,
         "case_id": case.get("case_id") or case.get("id"),
@@ -166,6 +170,7 @@ def main():
             "report_matches_current": report_consistent,
             "report_mismatched_fields": mismatched_fields,
             "validation_rerun": bool(args.pages),
+            "source_pdf_supplied": args.pdf is not None,
         },
         "uncertainty": [*nanopubs.get("uncertainty", []), *supplied.get("uncertainty", [])],
         "change_records": nanopubs.get("change_records", nanopubs.get("change_log", [])),
@@ -189,6 +194,8 @@ def main():
         issues.append("未提供 pages.json，未对当前输入现场重跑校验")
     elif not current_passed:
         issues.append(f"当前现场验证未通过（{errors} 项错误）")
+    if missing_pdf:
+        issues.append("本次分页记录含 PDF 指纹，需传入原 PDF 核对版本")
     if args.pages and not report_consistent:
         issues.append("外部校验报告与当前现场重跑结果不一致（字段：%s）" %
                       ", ".join(mismatched_fields))

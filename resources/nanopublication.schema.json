@@ -89,7 +89,8 @@
           "type": "object",
           "properties": {
             "extractor": {"type": "string"},
-            "n_pages": {"type": "integer"}
+            "n_pages": {"type": "integer"},
+            "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
           }
         }
       }

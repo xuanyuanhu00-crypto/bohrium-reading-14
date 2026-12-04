@@ -333,10 +333,17 @@ def check_attribution(a, evidence_text, direct_evidence_text, errors):
     relation = a.get("relation")
     cue = CAUSAL_CUES.get(relation)
     if cue and direct_evidence_text:
+        matches = list(cue.finditer(direct_evidence_text))
+        hedge = re.compile(r"\b(?:may|might|could|possibly|potentially)\s+(?:\w+\s+){0,2}$|(?:可能|或许)\s*[^。；]{0,6}$", re.I)
+        strength = a.get("strength")
+        if (isinstance(strength, dict) and strength.get("level") == "established" and matches
+                and all(hedge.search(direct_evidence_text[max(0, m.start() - 60):m.start()]) for m in matches)):
+            err(errors, aid, "E8_HEDGED_CAUSAL_EVIDENCE",
+                "the source qualifies every causal cue; retain that qualification in the assertion")
         negated = any(re.search(
             r"(?:\b(?:do|does|did|is|are|was|were|be|been)\s+not|\bnever)\s+$|不\s*$",
             direct_evidence_text[max(0, match.start() - 60):match.start()], re.I)
-            for match in cue.finditer(direct_evidence_text))
+            for match in matches)
         if negated:
             err(errors, aid, "E8_NEGATED_CAUSAL_EVIDENCE",
                 "direct causal cue is locally negated and cannot support the positive assertion")
@@ -522,25 +529,51 @@ def stmt_tokens(s):
     return set(re.findall(r"[a-z0-9]+|[一-鿿]", str(s).lower()))
 
 
-def validate(np_path, pages_path):
+def validate(np_path, pages_path, pdf_path=None):
     """Validate the current files and return a newly computed report.
 
     This is the single core used by both the CLI and result assembly.  The
     returned hashes bind the report to the exact bytes read for this run.
     """
     np_path, pages_path = Path(np_path), Path(pages_path)
-    with np_path.open(encoding="utf-8") as f:
-        data = json.load(f)
-    with pages_path.open(encoding="utf-8") as f:
-        doc = json.load(f)
+    np_bytes, pages_bytes = np_path.read_bytes(), pages_path.read_bytes()
+    data, doc = json.loads(np_bytes), json.loads(pages_bytes)
     assertions = data if isinstance(data, list) else data.get("assertions", [])
+    errors, warnings = [], []
+    fingerprint = doc.get("source_sha256")
+    valid_fingerprint = isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{64}", fingerprint)
+    if fingerprint is not None and not valid_fingerprint:
+        err(errors, "pages", "E6", "pages source_sha256 is malformed")
+    if pdf_path is not None:
+        pdf_path = Path(pdf_path)
+        if not valid_fingerprint or sha256(pdf_path.read_bytes()).hexdigest() != fingerprint:
+            err(errors, "pages", "E6", "source PDF does not match the extracted pages fingerprint")
     npages = {}
     for rec in doc["pages"]:
-        npages[rec["page"]] = normalize(rec["text"])
-
-    errors, warnings = [], []
+        page = rec["page"]
+        if type(page) is not int or page < 1 or page in npages:
+            err(errors, "pages", "E2", "page numbers must be positive and unique")
+            continue
+        npages[page] = normalize(rec["text"])
+    if "n_pages" in doc and (type(doc["n_pages"]) is not int or doc["n_pages"] != len(npages)
+                             or sorted(npages) != list(range(1, len(npages) + 1))):
+        err(errors, "pages", "E2", "n_pages does not match the contiguous extracted pages")
     for a in assertions:
         check_one(a, npages, errors, warnings)
+        if valid_fingerprint and isinstance(a, dict):
+            provenance = a.get("provenance")
+            aid = a.get("id", "<no id>")
+            if not isinstance(provenance, dict):
+                err(errors, aid, "E6", "expected provenance object for the current source PDF")
+                continue
+            source = provenance.get("source_file")
+            extraction = provenance.get("extraction")
+            if not isinstance(source, str) or re.split(r"[/\\]", source)[-1] != doc.get("source"):
+                err(errors, aid, "E6", "provenance.source_file differs from the extracted document")
+            if not isinstance(extraction, dict) or extraction.get("source_sha256") != fingerprint:
+                err(errors, aid, "E6", "provenance.extraction.source_sha256 differs from the extracted document")
+            elif extraction.get("extractor") != doc.get("extractor") or extraction.get("n_pages") != doc.get("n_pages"):
+                err(errors, aid, "E6", "provenance extraction metadata differs from the extracted document")
 
     # E5 duplicate detection: normalized containment or word-token Jaccard >= 0.8
     keys = [(a.get("id", "?"), stmt_key(a.get("statement", "")),
@@ -560,8 +593,9 @@ def validate(np_path, pages_path):
                      "scope/conditions")
 
     return {
-        "assertions_sha256": sha256(np_path.read_bytes()).hexdigest(),
-        "pages_sha256": sha256(pages_path.read_bytes()).hexdigest(),
+        "assertions_sha256": sha256(np_bytes).hexdigest(),
+        "pages_sha256": sha256(pages_bytes).hexdigest(),
+        "source_pdf_sha256": fingerprint,
         "n_assertions": len(assertions),
         "n_errors": len(errors),
         "n_warnings": len(warnings),
@@ -572,15 +606,20 @@ def validate(np_path, pages_path):
 
 
 def main():
-    if len(sys.argv) < 3:
-        print(__doc__)
-        sys.exit(2)
-    np_path, pages_path = sys.argv[1], sys.argv[2]
-    report_path = sys.argv[3] if len(sys.argv) > 3 else None
-    report = validate(np_path, pages_path)
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("nanopubs", type=Path)
+    parser.add_argument("pages", type=Path)
+    parser.add_argument("report", type=Path, nargs="?")
+    parser.add_argument("--pdf", type=Path)
+    args = parser.parse_args()
+    if args.report and args.report.resolve() in {path.resolve() for path in (args.nanopubs, args.pages, args.pdf) if path}:
+        parser.error("report must differ from every input")
+    report = validate(args.nanopubs, args.pages, args.pdf)
     txt = json.dumps(report, ensure_ascii=False, indent=1)
-    if report_path:
-        with open(report_path, "w", encoding="utf-8") as f:
+    if args.report:
+        with args.report.open("w", encoding="utf-8") as f:
             f.write(txt)
     print(txt)
     sys.exit(1 if report["errors"] else 0)

@@ -47,14 +47,14 @@ description: >
    ```bash
    python scripts/extract_pages.py <material.pdf> /app/work/pages.json
    ```
-   得到分页文本（每页 `page`/`chars`/`text`）与 `low_text_pages` 预警。加密/无法提取 → 状态记 `cannot_judge`，写明原因，不编造；低文本页超过 1/3 → 疑似扫描件，转 OCR（见"异常处理"）。
-3. **圈定关键结论区**（模型）：在 `pages.json` 中定位摘要（Abstract）、结论（Conclusions）、结果与讨论各节末段、Highlights——关键结论的高密度区。每案例抽取 10–30 条断言；正文过长时按"摘要＋结论 → 结果各节末段"分批，每批即时落盘。
+   得到分页文本（每页 `page`/`chars`/`text`）、原 PDF 的 `source_sha256` 与 `low_text_pages` 预警。加密/无法提取 → 状态记 `cannot_judge`，写明原因，不编造；低文本页超过 1/3 → 疑似扫描件，转 OCR（见"异常处理"）。
+3. **圈定关键结论区**（模型）：先定位题目点名的结果、图表、比较组或机制，再用摘要和结论补全上下文。按题目指定的范围和数量提取断言，达到要求后以逐条复核为主。长文先保存核心断言及引文，再逐批覆盖其他章节。
 4. **断言拆解**（模型）：按 `resources/assertion-rules.md` 与 `resources/relation-vocabulary.md` 执行：
    - 一条断言 = 一个可独立判真假的命题；并列句、因果链拆成多条（机制断言与结果断言分开）；
    - 条件与限定范围（温度、浓度、体系、方法、数据集）保留在 `qualifiers`，不得丢弃导致断言过宽；
    - 主体—关系—客体按 12 类受控词表填写，**关系方向**（谁作用于谁）不得颠倒；
    - 强度措辞沿用原文层级（证实/表明/初步表明/有望），记入 `strength`；
-   - 字段定义见 `resources/field-dictionary.md`，条目模板见 `resources/nanopub-entry.template.json`。写入 `/app/work/nanopubs.json`。
+   - 字段定义见 `resources/field-dictionary.md`，条目模板见 `resources/nanopub-entry.template.json`。从当前 `pages.json` 复制 `source` 到 `provenance.source_file`，复制 `extractor`、`n_pages` 和 `source_sha256` 到 `provenance.extraction`。写入 `/app/work/nanopubs.json`。
 5. **证据定位**（0 次模型请求）：对每条断言，从 `pages.json` **逐字复制**支撑该断言的最小充分片段（判据见 `resources/evidence-criteria.md`），运行：
    ```bash
    python scripts/locate_evidence.py /app/work/pages.json "<quote>"
@@ -62,13 +62,13 @@ description: >
    取返回的 `page`/`start`/`end` 填入 `evidence.locator`（引文较长时用 `@文件` 传入）。区分 `direct`/`indirect`（indirect 必须在 `note` 写推论链）；找不到支撑片段的断言不得写成事实——降级或移入 `not_reported`。
 6. **机检**（0 次模型请求）：
    ```bash
-   python scripts/validate_nanopubs.py /app/work/nanopubs.json /app/work/pages.json /app/work/report.json
+   python scripts/validate_nanopubs.py /app/work/nanopubs.json /app/work/pages.json /app/work/report.json --pdf <material.pdf>
    ```
    六类基础检查：E1 字段/嵌套类型/受控词表；E2 每条证据引文逐字命中所引页（含 locator 偏移复核）；E3 断言、object.value 和 qualifiers 中的数值必须出现在其证据引文中；E4 措辞强度一致性；E5 疑似重复断言；E6 来源元数据（DOI 格式/年份区间/标题、作者数组和来源文件）。另执行 E7 条件—数值对应（`respectively` 有序列表及可解析表格的精确行、条件列和单位）、E8 因果归因（因果关系的证据措辞、局部否定、唯一因果的排他性证据，以及因果方向：证据中主体在因果提示词之前、客体在其后时不得反向断言，`E8_CAUSAL_DIRECTION_REVERSED`）和 E9 比较组（比较级断言必须保留证据中的比较基准，缺失记 `E9_COMPARISON_GROUP_MISSING`，与证据不同的记 `E9_COMPARISON_GROUP_MISMATCH`；比较组可写入断言或 `qualifiers.comparison_group`）。产出同时绑定断言与 pages SHA-256 的 `report.json`。
 7. **修复**（模型）：逐项修复 errors——引文未命中 → 回步骤 5 逐字复制；数值不在证据 → 补短证据或收窄断言；条件—数值错配 → 按 `respectively` 顺序或表格行列改正断言，不得只补入含全部数字的引文；唯一因果无排他性证据 → 删除「唯一/仅由/sole cause」，或改为原文明确列出的共同因素；强度失配 → 降级；来源缺失 → 补录或 `null`。重跑步骤 6 至 errors=0。warnings（证据过长/疑似重复/间接缺注）尽量修复，无法修复的在 `uncertainty` 说明。退出码非 0 时不得宣称"已核验"。
 8. **组装**：
    ```bash
-   python scripts/assemble_result.py /input/case.json /app/work/nanopubs.json /app/work/report.json /app/output/result.json --pages /app/work/pages.json
+   python scripts/assemble_result.py /input/case.json /app/work/nanopubs.json /app/work/report.json /app/output/result.json --pages /app/work/pages.json --pdf <material.pdf>
    ```
    案例业务字段待补或类型不符时，脚本会列出缺口。把有证据的值写入 JSON 对象，通过 `--fields` 重跑，再用 `python scripts/case_contract.py /input/case.json /app/output/result.json` 检查。装配脚本会对当前 nanopubs/pages 现场调用 `validate_nanopubs.validate` 重跑全部机检；输入 report 只用于比对/审计，绝不直接采信其 `passed/n_errors/errors`。`verification.details` 是现场结果，`supplied_report` 和 `report_mismatched_fields` 保留审计信息；外部报告与现场结果不一致时至少降为 `partial`，即使伪造报告填了正确哈希也不能成功。缺少 `--pages` 同样不能成功。`run_status` 仅接受 `in_progress/success/partial/cannot_judge/refused`，不能提升验证或审计结果；非法值和 `in_progress` 输出为 `partial`，空断言不得为 `success`。通过机检后逐条反问原文是否真的支持该主体、方向、条件和强度，尤其是摘要中的机制推测和图表中的对照；对 `causes/enables/inhibits/requires` 另问证据是否只是观测或相关，对「唯一/仅由/sole cause」另问原文是否明确排除了其他因素。无法由当前确定性规则覆盖者列入人工复核，不得因 errors=0 推断全部语义均已证明。`--fields` 不得覆盖已验证的 assertions、sources 或 verification。另保存 `nanopubs.json` 与 `nanopubs.md`（见 `resources/output-contract.md`）。
 

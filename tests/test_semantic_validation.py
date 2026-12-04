@@ -46,6 +46,19 @@ class SemanticValidationTests(unittest.TestCase):
             self.assertIn(proc.returncode, (0, 1), proc.stderr)
             return proc.returncode, json.loads(proc.stdout)
 
+    def test_modal_hypothesis_cannot_be_an_established_causal_assertion(self):
+        assertion = copy.deepcopy(BASE)
+        quote = "The added stabilizer may cause earlier gel formation."
+        assertion.update(statement=quote, subject={"text": "added stabilizer", "type": "material"},
+                         relation="causes", object={"text": "earlier gel formation", "value": None, "unit": None},
+                         qualifiers={}, evidence=[{"quote": quote, "page": 7, "support": "direct"}])
+        assertion["strength"]["source_wording"] = "may cause"
+        code, report = self.validate(assertion, quote)
+        self.assertEqual(code, 1)
+        self.assertIn("E8_HEDGED_CAUSAL_EVIDENCE", {error["code"] for error in report["errors"]})
+        assertion["strength"]["level"] = "suggestive"
+        self.assertEqual(self.validate(assertion, quote)[0], 0)
+
     def test_original_counterexample_fails_and_correct_mapping_passes(self):
         swapped = copy.deepcopy(BASE)
         swapped["statement"] = swapped["statement"].replace("87%", "91%")

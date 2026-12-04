@@ -39,7 +39,7 @@
 | doi | 论文页面上印刷的 DOI；无印刷 DOI 填 null，不得凭记忆补。 |
 | version | `published` / `preprint` / `accepted` / `unknown`。 |
 | source_file | 输入 PDF 文件名。 |
-| extraction | `{extractor, n_pages}`，来自 pages.json 头部。 |
+| extraction | `{extractor, n_pages, source_sha256}`，逐项来自当前 pages.json 头部。 |
 
 ## 顶层文件 work/nanopubs.json
 

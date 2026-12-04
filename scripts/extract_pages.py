@@ -9,6 +9,8 @@ Output JSON: {source, extractor, n_pages, total_chars, low_text_pages,
               pages: [{page, chars, text}]}
 """
 import json, os, shutil, subprocess, sys, tempfile
+from hashlib import sha256
+from pathlib import Path
 
 
 def extract_with_pdftotext(pdf):
@@ -62,14 +64,19 @@ def main():
     if not os.path.isfile(pdf):
         print("ERROR: file not found: %s" % pdf)
         sys.exit(2)
+    if Path(pdf).resolve() == Path(out).resolve():
+        sys.exit("ERROR: output must differ from the PDF")
+    fingerprint = sha256(Path(pdf).read_bytes()).hexdigest()
     text, how = extract_with_pdftotext(pdf)
     if text is None:
         text, how = extract_with_pypdf(pdf)
     if text is None:
         print("ERROR: no working extractor (%s)" % how)
         sys.exit(2)
+    if sha256(Path(pdf).read_bytes()).hexdigest() != fingerprint:
+        sys.exit("ERROR: PDF changed during extraction")
     pages = text.split("\f")
-    if pages and not pages[-1].strip():
+    if how == "pdftotext" and pages and not pages[-1].strip():
         pages.pop()
     recs, low = [], []
     for i, t in enumerate(pages, 1):
@@ -79,6 +86,7 @@ def main():
         recs.append({"page": i, "chars": n, "text": t})
     doc = {
         "source": os.path.basename(pdf),
+        "source_sha256": fingerprint,
         "extractor": how,
         "n_pages": len(recs),
         "total_chars": sum(r["chars"] for r in recs),
