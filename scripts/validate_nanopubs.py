@@ -463,6 +463,8 @@ def check_one(a, npages, errors, warnings):
         if loc is not None and (not isinstance(loc, dict) or (loc.get("start"), loc.get("end")) not in located):
             err(errors, tag, "E2", "locator does not match any raw span on the quoted page (rerun locate_evidence.py)")
             continue
+        if loc is None and len(located) > 1:
+            warn(warnings, tag, "W1", "quote repeats on the same page; record the intended raw span")
         quotes_norm.append(qn)
         quotes_raw.append(q)
         if sup == "direct":
@@ -495,6 +497,8 @@ def check_one(a, npages, errors, warnings):
     # --- strength (E4) ---
     if isinstance(st, dict):
         wording = st.get("source_wording")
+        if st.get("level") == "established" and quotes_raw and not direct_quotes_raw:
+            err(errors, aid, "E4", "established strength requires at least one verified direct quotation")
         if quotes_norm and isinstance(wording, str) and wording.strip() and all(
             normalize(wording)[0] not in quote for quote in quotes_norm
         ):
